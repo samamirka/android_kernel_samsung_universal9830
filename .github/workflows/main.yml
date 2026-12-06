@@ -21,8 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bc bison build-essential ccache curl flex git libssl-dev \
-            libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3
-
+            libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3 make
       - name: Setup ZyC Clang
         run: |
           mkdir -p $HOME/clang

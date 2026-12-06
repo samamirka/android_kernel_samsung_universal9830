@@ -1,50 +1,42 @@
-name: Build r8s Kernel (KernelSU Next + SUSFS)
+name: Build r8s Kernel (KSU Next + SUSFS)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout kernel source
+      - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          depth: 1
+          ref: lineage-24.0
 
-      - name: Install build dependencies
+      - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python3 python-is-python3 wget zip zstd
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex git libssl-dev \
+            libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3
 
-      - name: Setup Clang toolchain
+      - name: Setup ZyC Clang
         run: |
           mkdir -p $HOME/clang
-          cd $HOME/clang
-          wget -q https://github.com/ZyCromerZ/Clang/releases/download/19.0.0git-20240625-release/Clang-19.0.0git-20240625.tar.gz
-          tar -xzf Clang-19.0.0git-20240625.tar.gz
-          rm -f Clang-19.0.0git-20240625.tar.gz
-
-      - name: Integrate KernelSU Next & SUSFS
-        run: |
-          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
-          git clone --depth=1 -b kernel-4.19 https://gitlab.com/simonpunk/susfs4ksu.git /tmp/susfs4ksu
-          cp /tmp/susfs4ksu/kernel_patches/fs/* fs/
-          cp /tmp/susfs4ksu/kernel_patches/include/linux/* include/linux/
-          patch -p1 --forward < /tmp/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch || true
-          if [ -d "KernelSU-Next" ] && [ -f "/tmp/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
-            cd KernelSU-Next
-            patch -p1 --forward < /tmp/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-            cd ..
-          fi
+          curl -sSL "https://github.com/ZyCromerZ/Clang/releases/download/19.0.0-20240901-release/Clang-19.0.0.tar.gz" -o clang.tar.gz || \
+          curl -sSL "https://github.com/ZyCromerZ/Clang/releases/latest/download/Clang-19.0.0.tar.gz" -o clang.tar.gz
+          tar -xf clang.tar.gz -C $HOME/clang
+          rm -f clang.tar.gz
 
       - name: Configure and Build Kernel
+        env:
+          PATH: "$HOME/clang/bin:$PATH"
+          KBUILD_BUILD_USER: "builder"
+          KBUILD_BUILD_HOST: "github"
         run: |
-          export PATH="$HOME/clang/bin:$PATH"
-          export ARCH=arm64
-          export SUBARCH=arm64
-
           make O=out ARCH=arm64 exynos9830_defconfig r8s.config
 
           ./scripts/config --file out/.config \
@@ -59,7 +51,10 @@ jobs:
             -d PROCA \
             -d FIVE
 
-          make -s O=out ARCH=arm64 olddefconfig < /dev/null
+          set +o pipefail
+          yes n | make O=out ARCH=arm64 oldconfig
+          set -o pipefail
+
           make -j$(nproc) O=out ARCH=arm64 \
             CC=clang \
             LLVM=1 \

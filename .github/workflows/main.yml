@@ -40,8 +40,9 @@ jobs:
           KBUILD_BUILD_USER: "builder"
           KBUILD_BUILD_HOST: "github"
         run: |
-          make O=out ARCH=arm64 exynos9830_defconfig r8s.config
+          command -v make || (sudo apt-get update && sudo apt-get install -y make)
 
+          make O=out ARCH=arm64 exynos9830_defconfig r8s.config
           ./scripts/config --file out/.config \
             -e KSU \
             -e KSU_SUSFS \

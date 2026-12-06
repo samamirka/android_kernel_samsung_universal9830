@@ -21,28 +21,39 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bc bison build-essential ccache curl flex git libssl-dev \
-            libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3 make
+            libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3 make jq findutils
 
       - name: Setup ZyC Clang
         run: |
           mkdir -p $HOME/clang
-          RELEASE_JSON=$(curl -sSL "https://api.github.com/repos/ZyCromerZ/Clang/releases/latest")
-          TAR_URL=$(echo "$RELEASE_JSON" | grep -oE "https://github.com/ZyCromerZ/Clang/releases/download/[^\"]+\.tar\.gz" | head -n 1)
+          # Используем jq для более надежного извлечения ссылки
+          TAR_URL=$(curl -sSL "https://api.github.com/repos/ZyCromerZ/Clang/releases/latest" | jq -r '.assets[] | select(.name | endswith(".tar.gz")) | .browser_download_url')
           echo "Downloading: $TAR_URL"
           curl -fSL "$TAR_URL" -o clang.tar.gz
-          file clang.tar.gz
           tar -xf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
+          
+          # ВАЖНО: Находим реальный путь к bin, так как внутри архива может быть подпапка
+          CLANG_BIN=$(find $HOME/clang -name bin -type d | head -n 1)
+          echo "CLANG_PATH=$CLANG_BIN" >> $GITHUB_ENV
+          echo "Found Clang bin at: $CLANG_BIN"
 
       - name: Configure and Build Kernel
         env:
-          PATH: "$HOME/clang/bin:$PATH"
+          PATH: "${{ env.CLANG_PATH }}:$PATH"
           KBUILD_BUILD_USER: "builder"
           KBUILD_BUILD_HOST: "github"
         run: |
-          command -v make || (sudo apt-get update && sudo apt-get install -y make)
+          # 1. Базовая конфигурация
+          make O=out ARCH=arm64 exynos9830_defconfig
 
-          make O=out ARCH=arm64 exynos9830_defconfig r8s.config
+          # 2. Применяем фрагмент r8s.config (если он существует)
+          if [ -f r8s.config ]; then
+            echo "Applying r8s.config fragment..."
+            cat r8s.config >> out/.config
+          fi
+
+          # 3. Настройка KSU Next и SUSFS через scripts/config
           ./scripts/config --file out/.config \
             -e KSU \
             -e KSU_SUSFS \
@@ -55,10 +66,11 @@ jobs:
             -d PROCA \
             -d FIVE
 
-          set +o pipefail
-          yes n | make O=out ARCH=arm64 oldconfig
-          set -o pipefail
+          # 4. Автоматическое разрешение зависимостей (вместо oldconfig)
+          make O=out ARCH=arm64 olddefconfig
 
+          # 5. Сама сборка
+          # Используем LLVM=1 для автоматического подтягивания всех инструментов (ld.lld, llvm-objcopy и т.д.)
           make -j$(nproc) O=out ARCH=arm64 \
             CC=clang \
             LLVM=1 \
@@ -70,10 +82,21 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          cp out/arch/arm64/boot/Image AnyKernel3/
-          [ -f out/arch/arm64/boot/dtb.img ] && cp out/arch/arm64/boot/dtb.img AnyKernel3/
-          [ -f out/arch/arm64/boot/dtbo.img ] && cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+          
+          # Умный поиск образа ядра (Image, Image.gz или Image.gz-dtb)
+          KERNEL_IMAGE=$(find out/arch/arm64/boot/ -name "Image*" | head -n 1)
+          if [ -z "$KERNEL_IMAGE" ]; then
+            echo "ERROR: Kernel image not found!"
+            exit 1
+          fi
+          echo "Found image: $KERNEL_IMAGE"
+          cp "$KERNEL_IMAGE" AnyKernel3/
 
+          # Копируем DTB/DTBO если они есть
+          find out/arch/arm64/boot/ -name "dtb.img" -exec cp {} AnyKernel3/ \;
+          find out/arch/arm64/boot/ -name "dtbo.img" -exec cp {} AnyKernel3/ \;
+
+          # Правка anykernel.sh для универсальности
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=auto;|g' AnyKernel3/anykernel.sh
           sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh

@@ -22,6 +22,7 @@ jobs:
           sudo apt-get install -y \
             bc bison build-essential ccache curl flex git libssl-dev \
             libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3 make
+
       - name: Setup ZyC Clang
         run: |
           mkdir -p $HOME/clang
@@ -32,6 +33,7 @@ jobs:
           file clang.tar.gz
           tar -xf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
+
       - name: Configure and Build Kernel
         env:
           PATH: "$HOME/clang/bin:$PATH"

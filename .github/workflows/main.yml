@@ -26,11 +26,13 @@ jobs:
       - name: Setup ZyC Clang
         run: |
           mkdir -p $HOME/clang
-          curl -sSL "https://github.com/ZyCromerZ/Clang/releases/download/19.0.0-20240901-release/Clang-19.0.0.tar.gz" -o clang.tar.gz || \
-          curl -sSL "https://github.com/ZyCromerZ/Clang/releases/latest/download/Clang-19.0.0.tar.gz" -o clang.tar.gz
+          RELEASE_JSON=$(curl -sSL "https://api.github.com/repos/ZyCromerZ/Clang/releases/latest")
+          TAR_URL=$(echo "$RELEASE_JSON" | grep -oE "https://github.com/ZyCromerZ/Clang/releases/download/[^\"]+\.tar\.gz" | head -n 1)
+          echo "Downloading: $TAR_URL"
+          curl -fSL "$TAR_URL" -o clang.tar.gz
+          file clang.tar.gz
           tar -xf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
-
       - name: Configure and Build Kernel
         env:
           PATH: "$HOME/clang/bin:$PATH"

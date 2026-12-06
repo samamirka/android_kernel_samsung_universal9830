@@ -59,7 +59,7 @@ jobs:
             -d PROCA \
             -d FIVE
 
-          yes n | make O=out ARCH=arm64 olddefconfig
+          make O=out ARCH=arm64 oldnoconfig
           make -j$(nproc) O=out ARCH=arm64 \
             CC=clang \
             LLVM=1 \

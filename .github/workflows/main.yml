@@ -2,7 +2,114 @@ name: Build r8s Kernel (KSU Next + SUSFS)
 
 on:
   workflow_dispatch:
+  push:name: Build r8s Kernel (KSU Next + SUSFS)
+
+on:
+  workflow_dispatch:
   push:
+    branches:
+      - lineage-24.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          ref: lineage-24.0
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex git libssl-dev \
+            libelf-dev dwarves zstd zip unzip cpio python3 python-is-python3 make jq findutils
+
+      - name: Setup ZyC Clang
+        run: |
+          mkdir -p $HOME/clang
+          TAR_URL=$(curl -sSL "https://api.github.com/repos/ZyCromerZ/Clang/releases/latest" | jq -r '.assets[] | select(.name | endswith(".tar.gz")) | .browser_download_url' | head -n 1)
+          echo "Downloading: $TAR_URL"
+          curl -fSL "$TAR_URL" -o clang.tar.gz
+          tar -xf clang.tar.gz -C $HOME/clang
+          rm -f clang.tar.gz
+
+          CLANG_BIN=$(dirname "$(find $HOME/clang -name clang -type f | head -n 1)")
+          echo "CLANG_PATH=$CLANG_BIN" >> $GITHUB_ENV
+          echo "Found Clang bin at: $CLANG_BIN"
+
+      - name: Configure and Build Kernel
+        env:
+          PATH: "${{ env.CLANG_PATH }}:$PATH"
+          KBUILD_BUILD_USER: "builder"
+          KBUILD_BUILD_HOST: "github"
+        run: |
+          command -v make >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y make build-essential)
+
+          make O=out ARCH=arm64 exynos9830_defconfig
+
+          if [ -f r8s.config ]; then
+            echo "Applying r8s.config fragment..."
+            if [ -x scripts/kconfig/merge_config.sh ]; then
+              ./scripts/kconfig/merge_config.sh -m -O out out/.config r8s.config
+            else
+              cat r8s.config >> out/.config
+            fi
+          fi
+
+          ./scripts/config --file out/.config \
+            -e KSU \
+            -e KSU_SUSFS \
+            -e KSU_SUSFS_SUS_PATH \
+            -e KSU_SUSFS_SUS_MOUNT \
+            -e KSU_SUSFS_TRY_UMOUNT \
+            -e KSU_SUSFS_SPOOF_UNAME \
+            -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            -d SECURITY_DEFEX \
+            -d PROCA \
+            -d FIVE
+
+          set +o pipefail
+          yes n | make O=out ARCH=arm64 oldconfig
+          set -o pipefail
+
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: Package AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+
+          KERNEL_IMAGE=$(find out/arch/arm64/boot/ -name "Image*" | head -n 1)
+          if [ -z "$KERNEL_IMAGE" ]; then
+            echo "ERROR: Kernel image not found!"
+            exit 1
+          fi
+          echo "Found image: $KERNEL_IMAGE"
+          cp "$KERNEL_IMAGE" AnyKernel3/
+
+          find out/arch/arm64/boot/ -name "dtb.img" -exec cp {} AnyKernel3/ \;
+          find out/arch/arm64/boot/ -name "dtbo.img" -exec cp {} AnyKernel3/ \;
+
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=auto;|g' AnyKernel3/anykernel.sh
+          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
+
+          cd AnyKernel3
+          zip -r9 ../r8s-KSU-Next-SUSFS-$(date +%Y%m%d).zip *
+
+      - name: Upload Kernel ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: r8s-KSU-Next-SUSFS
+          path: r8s-KSU-Next-SUSFS-*.zip
     branches:
       - lineage-24.0
 
